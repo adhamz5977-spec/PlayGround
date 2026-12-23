@@ -10,8 +10,8 @@
     damage: $('damageFlash'), banner: $('levelBanner'),
   };
   const levels = [
-    { name: 'PINE HOLLOW', count: 7, interval: 1950 },
-    { name: 'BLACK SPRUCE RIDGE', count: 10, interval: 1580 },
+    { name: 'PINE HOLLOW', count: 7, interval: 1950, objective: 'CLEAR THE HOLLOW', objectiveDetail: 'ELIMINATE THE APPROACHING HOSTILES' },
+    { name: 'BLACK SPRUCE RIDGE', count: 10, interval: 1580, duration: 45000, objective: 'HOLD THE RIDGE', objectiveDetail: 'SURVIVE 45 SECONDS AND CLEAR THE LINE' },
   ];
   const weapons = [
     { id: 'pistol', name: 'SERVICE PISTOL', detail: 'SEMI-AUTO · STANDARD ISSUE', icon: '⌁', price: 0, cooldown: 410, damage: 1, spread: 0.6 },
@@ -22,8 +22,8 @@
   const state = {
     mode: 'title', level: 0, health: 100, cash: 0, kills: 0, killedThisLevel: 0,
     spawned: 0, spawnTimer: 0, enemies: [], owned: ['pistol'], weapon: 'pistol',
-    playerX: 0, aimX: innerWidth / 2, aimY: innerHeight / 2, keys: Object.create(null),
-    touch: { left: false, right: false, fire: false }, clock: 0, lastTime: 0,
+    playerX: 0, playerMoving: false, aimX: innerWidth / 2, aimY: innerHeight / 2, keys: Object.create(null),
+    touch: { left: false, right: false, fire: false }, clock: 0, elapsed: 0, lastTime: 0,
     lastShot: -Infinity, recoil: 0, muzzle: 0, shake: 0, muted: false, audio: null,
     width: 0, height: 0, dpr: 1,
   };
@@ -48,8 +48,27 @@
     const level = levels[state.level];
     $('levelValue').textContent = String(state.level + 1).padStart(2, '0');
     $('levelName').textContent = level.name;
-    $('threatValue').textContent = String(Math.max(0, level.count - state.killedThisLevel)).padStart(2, '0');
-    $('threatTrack').style.width = `${100 * (level.count - state.killedThisLevel) / level.count}%`;
+    if (level.duration) {
+      const remaining = Math.max(0, Math.ceil((level.duration - state.elapsed) / 1000));
+      if (remaining > 0) {
+        $('threatValue').textContent = String(remaining).padStart(2, '0');
+        $('threatTrack').style.width = `${100 * remaining / (level.duration / 1000)}%`;
+        document.querySelector('.hud-center .eyebrow').textContent = 'SECONDS TO DAWN';
+        $('objectiveText').textContent = `SURVIVE ${level.duration / 1000} SECONDS`;
+      } else {
+        const alive = state.enemies.filter(enemy => enemy.alive).length;
+        $('threatValue').textContent = String(alive).padStart(2, '0');
+        $('threatTrack').style.width = `${100 * alive / Math.max(1, state.spawned)}%`;
+        document.querySelector('.hud-center .eyebrow').textContent = 'HOSTILES LEFT';
+        $('objectiveText').textContent = 'CLEAR THE LINE';
+      }
+    } else {
+      const remaining = Math.max(0, level.count - state.killedThisLevel);
+      $('threatValue').textContent = String(remaining).padStart(2, '0');
+      $('threatTrack').style.width = `${100 * remaining / level.count}%`;
+      document.querySelector('.hud-center .eyebrow').textContent = 'THREATS REMAINING';
+      $('objectiveText').textContent = level.objective;
+    }
     $('cashValue').textContent = String(state.cash).padStart(3, '0');
     $('healthValue').textContent = Math.ceil(state.health);
     $('healthTrack').style.width = `${Math.max(0, state.health)}%`;
@@ -60,7 +79,7 @@
 
   function showBanner() {
     const level = levels[state.level];
-    ui.banner.innerHTML = `<span>SECTOR ${String(state.level + 1).padStart(2, '0')}</span><strong>${level.name}</strong><i>THE LINE IS THIN</i>`;
+    ui.banner.innerHTML = `<span>SECTOR ${String(state.level + 1).padStart(2, '0')}</span><strong>${level.name}</strong><i>${level.objectiveDetail}</i>`;
     ui.banner.classList.add('show');
     setTimeout(() => ui.banner.classList.remove('show'), 2100);
   }
@@ -77,7 +96,8 @@
 
   function beginLevel() {
     state.mode = 'playing'; state.enemies = []; state.spawned = 0;
-    state.killedThisLevel = 0; state.spawnTimer = 850;
+    state.killedThisLevel = 0; state.elapsed = 0; state.spawnTimer = 850;
+    state.playerMoving = false;
     updateHud(); showBanner();
   }
 
@@ -165,6 +185,7 @@
     let direction = 0;
     if (state.keys.KeyA || state.keys.ArrowLeft || state.touch.left) direction--;
     if (state.keys.KeyD || state.keys.ArrowRight || state.touch.right) direction++;
+    state.playerMoving = direction !== 0;
     state.playerX = clamp(state.playerX + direction * delta * .0029, -1, 1);
   }
 
@@ -177,7 +198,11 @@
     movePlayer(delta);
     if (state.touch.fire || state.keys.Space) fire();
     const level = levels[state.level];
-    if (state.spawned < level.count) {
+    state.elapsed += delta;
+    const shouldSpawn = level.duration
+      ? state.elapsed < level.duration
+      : state.spawned < level.count;
+    if (shouldSpawn) {
       state.spawnTimer -= delta;
       if (state.spawnTimer <= 0) { spawnEnemy(); state.spawnTimer = level.interval * (.8 + rand() * .4); }
     }
@@ -190,7 +215,11 @@
       }
     }
     if (state.mode !== 'playing') return;
-    if (state.killedThisLevel >= level.count && state.spawned >= level.count && !state.enemies.some(enemy => enemy.alive)) levelComplete();
+    const lineClear = !state.enemies.some(enemy => enemy.alive);
+    const objectiveComplete = level.duration
+      ? state.elapsed >= level.duration && lineClear
+      : state.killedThisLevel >= level.count && state.spawned >= level.count && lineClear;
+    if (objectiveComplete) levelComplete();
     updateHud();
   }
 
@@ -319,7 +348,7 @@
     if (!w || !h) return;
     drawForest();
     state.enemies.filter(enemy => enemy.alive).sort((a, b) => a.z - b.z).forEach(drawEnemy);
-    drawWeapon();
+    if (state.mode === 'playing' && state.playerMoving) drawWeapon();
     if (state.mode === 'paused') {
       ctx.fillStyle = 'rgba(6,10,7,.6)'; ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#e9e3d2'; ctx.textAlign = 'center'; ctx.font = '800 34px sans-serif'; ctx.fillText('PAUSED', w / 2, h / 2);
